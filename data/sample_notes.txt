@@ -1,0 +1,13 @@
+# Introduction to Artificial Intelligence
+
+Artificial Intelligence (AI) is a branch of computer science that focuses on building machines capable of performing tasks that normally require human intelligence.
+
+Machine Learning is a subset of AI that allows computers to learn patterns from data and make predictions.
+
+Deep Learning is a subset of Machine Learning that uses neural networks with multiple layers.
+
+Large Language Models (LLMs) are AI models trained on large amounts of text. They can understand and generate human-like text.
+
+LLMs are used in chatbots, summarisation, translation, coding assistants, and question-answering systems.
+
+LangChain is a framework that helps developers build applications powered by language models. It provides tools for prompts, document loading, chains, and retrieval.

@@ -1,7 +1,9 @@
-
 import streamlit as st
 
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+
 from studybuddy.chat import chat, PERSONA
+
 from studybuddy.chains import (
     explain_chain,
     study_chain,
@@ -10,7 +12,9 @@ from studybuddy.chains import (
     summarise_chain,
     summarise_map_reduce
 )
+
 from studybuddy.loaders import load_all
+from studybuddy.rag import rag_chain, retriever
 
 
 # ==========================================
@@ -19,245 +23,279 @@ from studybuddy.loaders import load_all
 
 st.set_page_config(
     page_title="StudyBuddy AI",
-    page_icon="📚",
+    page_icon="🎓",
     layout="wide"
 )
+
+
+# ==========================================
+# SESSION STATE
+# ==========================================
+
+if "history" not in st.session_state:
+    st.session_state.history = [
+        SystemMessage(content=PERSONA)
+    ]
+
+if "notes_loaded" not in st.session_state:
+    st.session_state.notes_loaded = False
+
+if "documents" not in st.session_state:
+    st.session_state.documents = []
+
+if "quiz_result" not in st.session_state:
+    st.session_state.quiz_result = None
+
+
+# ==========================================
+# HEADER
+# ==========================================
+
+st.title("🎓 StudyBuddy AI")
+
+st.caption(
+    "Your AI-powered study companion | Learn smarter, not harder!"
+)
+
+st.divider()
 
 
 # ==========================================
 # SIDEBAR
 # ==========================================
 
-st.sidebar.title("📚 StudyBuddy AI")
-st.sidebar.write("Your personal AI study assistant.")
+st.sidebar.title("📚 StudyBuddy")
 
-mode = st.sidebar.selectbox(
-    "Choose a feature",
+mode = st.sidebar.radio(
+    "Choose your learning mode:",
     [
         "Chat",
         "Explain",
         "Flashcards",
         "Quiz",
-        "Summarise My Notes"
+        "Summarise My Notes",
+        "Ask My Notes"
     ]
+)
+
+st.sidebar.divider()
+
+st.sidebar.info(
+    "StudyBuddy helps you understand concepts, "
+    "prepare for exams and learn using AI."
 )
 
 
 # ==========================================
-# 1. CHAT
+# 1. CHAT MODE
 # ==========================================
 
 if mode == "Chat":
 
-    st.title("💬 StudyBuddy Chat")
+    st.header("💬 Chat with StudyBuddy")
 
-    st.write("Chat with your AI study assistant.")
+    st.write(
+        "Ask anything! StudyBuddy will help you understand it."
+    )
 
-    if "history" not in st.session_state:
-        st.session_state.history = []
+    if st.button("🗑️ Clear Conversation"):
 
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
+        st.session_state.history = [
+            SystemMessage(content=PERSONA)
+        ]
 
-    st.info(f"Current persona: {PERSONA}")
+        st.rerun()
 
     # Display previous messages
-    for message in st.session_state.messages:
+    for message in st.session_state.history:
 
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
+        if isinstance(message, HumanMessage):
 
-    # User input
-    user_input = st.chat_input("Ask me anything...")
+            with st.chat_message("user"):
+                st.write(message.content)
+
+        elif isinstance(message, AIMessage):
+
+            with st.chat_message("assistant"):
+                st.write(message.content)
+
+    # Chat input
+    user_input = st.chat_input("Ask StudyBuddy anything...")
 
     if user_input:
 
-        st.session_state.messages.append({
-            "role": "user",
-            "content": user_input
-        })
-
         with st.chat_message("user"):
-            st.markdown(user_input)
+            st.write(user_input)
 
         with st.chat_message("assistant"):
 
             with st.spinner("StudyBuddy is thinking..."):
 
+                # Correct argument order from chat.py
                 response = chat(
-                    user_input,
-                    st.session_state.history
+                    st.session_state.history,
+                    user_input
                 )
 
-                st.markdown(response)
-
-        st.session_state.messages.append({
-            "role": "assistant",
-            "content": response
-        })
+                st.write(response)
 
 
 # ==========================================
-# 2. EXPLAIN
+# 2. EXPLAIN MODE
 # ==========================================
 
 elif mode == "Explain":
 
-    st.title("📖 Learn Something New")
+    st.header("📖 Explain a Concept")
 
     topic = st.text_input(
-        "Enter a topic",
-        placeholder="Example: Machine Learning"
+        "Enter the topic you want to understand:"
     )
 
     level = st.selectbox(
-        "Choose difficulty level",
-        ["Beginner", "Intermediate", "Advanced"]
+        "Choose your learning level:",
+        [
+            "Beginner",
+            "Intermediate",
+            "Advanced"
+        ]
     )
 
     if st.button("Explain Topic"):
 
-        if not topic.strip():
-
-            st.warning("Please enter a topic.")
-
-        else:
+        if topic.strip():
 
             with st.spinner("Preparing your explanation..."):
 
-                explanation = explain_chain.invoke({
-                    "topic": topic,
-                    "level": level
+                response = explain_chain.invoke({
+                    "level": level,
+                    "topic": topic
                 })
 
-            st.subheader("Your Explanation")
-            st.markdown(explanation)
+                st.subheader("Your Explanation")
+                st.write(response)
 
-            with st.spinner("Preparing revision points..."):
+                with st.spinner("Preparing revision points..."):
 
-                revision = study_chain.invoke({
-                    "topic": topic,
-                    "level": level
-                })
+                    revision = study_chain.invoke({
+                        "topic": topic,
+                        "level": level
+                    })
 
-            st.subheader("📝 Quick Revision")
-            st.markdown(revision)
+                st.subheader("📝 Quick Revision")
+                st.write(revision)
+
+        else:
+
+            st.warning("Please enter a topic first.")
 
 
 # ==========================================
-# 3. FLASHCARDS
+# 3. FLASHCARDS MODE
 # ==========================================
 
 elif mode == "Flashcards":
 
-    st.title("🃏 AI Flashcards")
+    st.header("🃏 Generate Flashcards")
 
     topic = st.text_input(
-        "Enter a topic for flashcards",
-        placeholder="Example: Python Programming"
+        "Enter a topic for flashcards:"
     )
 
     if st.button("Generate Flashcards"):
 
-        if not topic.strip():
-
-            st.warning("Please enter a topic.")
-
-        else:
+        if topic.strip():
 
             with st.spinner("Creating flashcards..."):
 
-                flashcards = make_flashcards(topic)
+                st.session_state.flashcard_result = make_flashcards(topic)
 
-            st.subheader(f"Flashcards: {flashcards.topic}")
+        else:
 
-            for i, card in enumerate(flashcards.cards, start=1):
+            st.warning("Please enter a topic.")
 
-                with st.expander(f"Card {i}: {card.question}"):
+    if "flashcard_result" in st.session_state:
 
-                    st.write("**Answer:**")
-                    st.write(card.answer)
+        flashcards = st.session_state.flashcard_result
+
+        st.subheader(f"Flashcards: {flashcards.topic}")
+
+        for i, card in enumerate(flashcards.cards, 1):
+
+            with st.expander(f"Flashcard {i}"):
+
+                st.markdown(
+                    f"**Question:** {card.question}"
+                )
+
+                st.markdown(
+                    f"**Answer:** {card.answer}"
+                )
 
 
 # ==========================================
-# 4. QUIZ
+# 4. QUIZ MODE
 # ==========================================
 
 elif mode == "Quiz":
 
-    st.title("📝 Test Your Knowledge")
+    st.header("📝 Test Your Knowledge")
 
     topic = st.text_input(
-        "Enter a quiz topic",
-        placeholder="Example: Artificial Intelligence"
+        "Enter a topic for your quiz:"
     )
 
     if st.button("Generate Quiz"):
 
-        if not topic.strip():
-
-            st.warning("Please enter a topic.")
-
-        else:
+        if topic.strip():
 
             with st.spinner("Preparing your quiz..."):
 
-                quiz = make_quiz(topic)
+                st.session_state.quiz_result = make_quiz(topic)
 
-            st.session_state.quiz = quiz
-            st.session_state.quiz_answers = {}
+        else:
 
-    # Display generated quiz
-    if "quiz" in st.session_state:
+            st.warning("Please enter a topic.")
 
-        quiz = st.session_state.quiz
+    if st.session_state.quiz_result:
+
+        quiz = st.session_state.quiz_result
 
         st.subheader(f"Quiz: {quiz.topic}")
 
         with st.form("quiz_form"):
 
-            for i, question in enumerate(
-                quiz.questions
-            ):
+            answers = {}
 
-                st.write(
-                    f"**Question {i + 1}: {question.question}**"
+            for i, question in enumerate(quiz.questions):
+
+                st.markdown(
+                    f"**Q{i + 1}. {question.question}**"
                 )
 
-                answer = st.radio(
+                answers[i] = st.radio(
                     "Choose your answer:",
                     question.options,
-                    key=f"quiz_question_{i}",
+                    key=f"quiz_{i}",
                     index=None
                 )
 
-                st.session_state.quiz_answers[i] = answer
-
-            submitted = st.form_submit_button(
-                "Submit Quiz"
-            )
+            submitted = st.form_submit_button("Submit Quiz")
 
         if submitted:
 
             score = 0
 
-            for i, question in enumerate(
-                quiz.questions
-            ):
+            for i, question in enumerate(quiz.questions):
 
-                selected_answer = (
-                    st.session_state.quiz_answers.get(i)
-                )
+                selected = answers[i]
 
-                if selected_answer is None:
-
+                if selected is None:
                     continue
 
-                correct_answer = question.options[
-                    question.correct_index
-                ]
+                selected_index = question.options.index(selected)
 
-                if selected_answer == correct_answer:
+                if selected_index == question.correct_index:
                     score += 1
 
             total = len(quiz.questions)
@@ -267,6 +305,7 @@ elif mode == "Quiz":
             st.write(f"Your score: {score}/{total}")
 
             if total:
+
                 percentage = score / total * 100
 
                 st.progress(percentage / 100)
@@ -274,104 +313,186 @@ elif mode == "Quiz":
                 st.write(f"Percentage: {percentage:.2f}%")
 
             if score == total:
+
                 st.success("Excellent! All answers are correct.")
 
             else:
+
                 st.info("Good effort! Keep practising.")
 
 
 # ==========================================
-# 5. SUMMARISE MY NOTES - DAY 8
+# 5. SUMMARISE MY NOTES
 # ==========================================
 
 elif mode == "Summarise My Notes":
 
-    st.title("📚 Summarise My Notes")
+    st.header("📄 Summarise My Notes")
 
     st.write(
         "StudyBuddy loads PDF and text files from your data folder "
         "and creates simple study summaries."
     )
 
-    st.info(
-        "Place your PDF and TXT files inside the project's data folder."
-    )
+    if st.button("Load My Notes"):
 
-    method = st.selectbox(
-        "Choose summarisation method",
-        ["Stuff", "Map-Reduce"]
-    )
+        with st.spinner("Loading documents..."):
 
-    if st.button("Load and Summarise"):
+            try:
 
-        with st.spinner("Loading your documents..."):
+                st.session_state.documents = load_all("data")
 
-            documents = load_all("data")
+                st.session_state.notes_loaded = True
 
-        if not documents:
+                st.success(
+                    f"Loaded {len(st.session_state.documents)} documents!"
+                )
 
-            st.warning(
-                "No PDF or text documents found in the data folder."
-            )
+            except Exception as e:
 
-        else:
+                st.error(f"Error loading documents: {e}")
 
-            st.success(
-                f"Successfully loaded {len(documents)} document(s)."
-            )
+    if st.session_state.notes_loaded:
 
-            with st.expander("View document information"):
+        documents = st.session_state.documents
 
-                for i, doc in enumerate(documents, start=1):
+        st.write(
+            f"**Documents loaded:** {len(documents)}"
+        )
 
-                    st.write(f"**Document {i}**")
+        summary_type = st.radio(
+            "Choose summarisation method:",
+            [
+                "Normal Summary",
+                "Map-Reduce Summary"
+            ]
+        )
 
-                    st.write("Metadata:", doc.metadata)
+        if st.button("Generate Summary"):
 
-                    st.write(
-                        "Characters:",
-                        len(doc.page_content)
-                    )
+            if not documents:
 
-            text = "\n\n".join(
-                doc.page_content
-                for doc in documents
-            )
-
-            if not text.strip():
-
-                st.warning("The loaded documents contain no text.")
+                st.warning("No documents were found.")
 
             else:
 
-                try:
+                text = "\n\n".join(
+                    doc.page_content
+                    for doc in documents
+                )
 
-                    with st.spinner(
-                        "StudyBuddy is generating your summary..."
-                    ):
+                if not text.strip():
 
-                        if method == "Stuff":
+                    st.warning("Your documents contain no text.")
 
-                            summary = summarise_chain.invoke({
-                                "text": text[:8000]
-                            })
+                else:
 
-                        else:
+                    with st.spinner("Summarising your notes..."):
 
-                            summary = summarise_map_reduce(text)
+                        try:
 
-                    st.subheader("✨ Your Study Summary")
+                            if summary_type == "Normal Summary":
 
-                    st.markdown(summary)
+                                summary = summarise_chain.invoke({
+                                    "text": text[:8000]
+                                })
 
-                except Exception as error:
+                            else:
 
-                    st.error(
-                        "Something went wrong while generating "
-                        "the summary."
-                    )
+                                summary = summarise_map_reduce(text)
 
-                    st.write(str(error))
+                            st.subheader("📚 Your Summary")
+                            st.write(summary)
+
+                        except Exception as e:
+
+                            st.error(f"Summarisation error: {e}")
+
+
+# ==========================================
+# 6. ASK MY NOTES (RAG) - DAY 11
+# ==========================================
+
+elif mode == "Ask My Notes":
+
+    st.header("🔍 Ask My Notes")
+
+    st.write(
+        "Ask questions about your documents. "
+        "StudyBuddy will retrieve relevant information "
+        "and answer using your notes."
+    )
+
+    st.info(
+        "StudyBuddy uses your ChromaDB knowledge base "
+        "to find information from your documents."
+    )
+
+    question = st.text_input(
+        "What would you like to know?",
+        placeholder="Example: What is Machine Learning?"
+    )
+
+    if st.button("Find Answer"):
+
+        if question.strip():
+
+            try:
+
+                with st.spinner("Searching your notes..."):
+
+                    # Retrieve relevant document chunks
+                    source_docs = retriever.invoke(question)
+
+                    # Generate answer using RAG
+                    response = rag_chain.invoke(question)
+
+                st.subheader("💡 StudyBuddy's Answer")
+
+                st.write(response)
+
+                # Show retrieved source documents
+                with st.expander("📄 View Retrieved Sources"):
+
+                    if source_docs:
+
+                        for i, doc in enumerate(source_docs, 1):
+
+                            st.markdown(f"**Source {i}**")
+
+                            st.write(
+                                "File:",
+                                doc.metadata.get(
+                                    "source",
+                                    "Unknown source"
+                                )
+                            )
+
+                            st.write(
+                                "Page:",
+                                doc.metadata.get(
+                                    "page",
+                                    "Not available"
+                                )
+                            )
+
+                            st.write("Content:")
+
+                            st.write(doc.page_content)
+
+                            st.divider()
+
+                    else:
+
+                        st.info("No relevant source documents found.")
+
+            except Exception as e:
+
+                st.error(f"Error while answering your question: {e}")
+
+        else:
+
+            st.warning("Please enter a question.")
 
 
 # ==========================================
@@ -381,5 +502,5 @@ elif mode == "Summarise My Notes":
 st.sidebar.divider()
 
 st.sidebar.caption(
-    "StudyBuddy AI | Built with Python, LangChain, Groq and Streamlit"
+    "🎓 StudyBuddy AI | Built with Python, LangChain, Groq and Streamlit"
 )

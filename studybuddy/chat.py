@@ -1,56 +1,63 @@
+from langchain_core.messages import (
+    HumanMessage,
+    AIMessage,
+    SystemMessage
+)
 
-from langchain_core.messages import SystemMessage, HumanMessage
 from studybuddy.llm import get_llm
 
 
-# StudyBuddy's personality and rules
 PERSONA = """
-You are StudyBuddy, a friendly study assistant for beginners.
+You are StudyBuddy, a friendly AI study assistant for beginners.
 
 Your responsibilities:
-- Explain concepts in simple language.
-- Encourage learners and be patient.
-- Use examples whenever helpful.
-- Do not make up facts.
-- Ask one check-your-understanding question at the end of explanations.
-- Remember details shared earlier in the conversation when they are available.
+1. Explain concepts in simple and understandable language.
+2. Use examples whenever possible.
+3. Be patient and encouraging.
+4. Do not make up facts.
+5. If you are unsure about something, clearly say so.
+6. Ask helpful follow-up questions when appropriate.
+7. Remember relevant details from the conversation.
+
+Keep your answers clear, beginner-friendly and useful.
 """
 
-
-# Keep the system message + last 4 conversation messages
 MAX_HISTORY = 4
+
+llm = get_llm()
 
 
 def chat(history, user_text):
-    llm = get_llm()
 
-    # Add the user's message
-    history.append(HumanMessage(content=user_text))
+    # Create conversation history if it does not exist
+    if not isinstance(history, list):
+        history = []
 
-    # Send the conversation history to the LLM
-    reply = llm.invoke(history)
+    # Add system persona at the beginning
+    if not history:
+        history.append(
+            SystemMessage(content=PERSONA)
+        )
 
-    # Save the AI's reply
-    history.append(reply)
+    # Add user's message
+    history.append(
+        HumanMessage(content=user_text)
+    )
 
-    # Keep the system message and only the latest 4 messages
-    history = [history[0]] + history[-MAX_HISTORY:]
+    # Get response from LLM
+    response = llm.invoke(history)
 
-    return reply.content, history
+    answer = response.content
 
+    # Add AI response to history
+    history.append(
+        AIMessage(content=answer)
+    )
 
-if __name__ == "__main__":
-    history = [SystemMessage(content=PERSONA)]
+    # Keep only the latest four conversation exchanges
+    if len(history) > (1 + MAX_HISTORY * 2):
+        history[:] = [
+            history[0]
+        ] + history[-(MAX_HISTORY * 2):]
 
-    print("StudyBuddy is ready! Type 'exit' to stop.\n")
-
-    while True:
-        user_text = input("You: ")
-
-        if user_text.lower() in {"quit", "exit"}:
-            print("StudyBuddy: Good luck with your studies!")
-            break
-
-        reply, history = chat(history, user_text)
-
-        print("StudyBuddy:", reply)
+    return answer
